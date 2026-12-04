@@ -12,27 +12,35 @@ export interface JobRunnerProps {
 }
 
 /**
- * Runs the site-manager job queue on a schedule as an ephemeral Fargate task.
+ * Runs the site-manager job queue on a schedule as an ephemeral Fargate task, optionally syncing
+ * bu-alert's emergency alerts from the hub at the start of each run.
  *
- * The task is a run of the WordPress service's own task definition with its command overridden; 
+ * The task is a run of the WordPress service's own task definition with its command overridden,
  * so it inherits the image, both IAM roles, and the security group the service already uses.
- * The primary consumer of this task is the site-manager job queue, which it processes on a schedule.
  */
 export class JobRunnerConstruct extends Construct {
 
   constructor(scope: Construct, id: string, props: JobRunnerProps) {
     super(scope, id);
 
-    const { wordpress, jobRunner: { schedule, timeZone, enabled = true } } = props;
+    const { wordpress, jobRunner: { schedule, timeZone, enabled = true, alertSync = false } } = props;
     const { cluster, taskDefinition } = wordpress.fargateService;
 
     // The override names the task definition's primary container, which is the WordPress one —
     // WordpressAppContainerDefConfig adds it first and marks it essential.
     const containerName = taskDefinition.defaultContainer!.containerName;
 
+    // The alert sync can't stall or fail the job run: it gets 20 seconds, the jobs run whatever
+    // it returns, and the task exits with the job processor's code.
+    const command = alertSync
+      ? [ 'sh', '-c', 'timeout 20s wp alert sync; exec wp site-manager process-jobs --stay-open' ]
+      : [ 'wp', 'site-manager', 'process-jobs', '--stay-open' ];
+
     new Schedule(this, 'schedule', {
       scheduleName: id,
-      description: 'Drains the site-manager job queue on an ephemeral WordPress task.',
+      description: alertSync
+        ? 'Syncs bu-alert from the hub, then drains the site-manager job queue, on an ephemeral WordPress task.'
+        : 'Drains the site-manager job queue on an ephemeral WordPress task.',
       schedule: ScheduleExpression.expression(
         schedule, timeZone ? TimeZone.of(timeZone) : undefined
       ),
@@ -49,7 +57,7 @@ export class JobRunnerConstruct extends Construct {
         input: ScheduleTargetInput.fromObject({
           containerOverrides: [ {
             name: containerName,
-            command: [ 'wp', 'site-manager', 'process-jobs', '--stay-open' ],
+            command,
             environment: [ { name: 'JOB_PROCESSOR_MODE', value: 'true' } ],
           } ],
         }),
