@@ -103,6 +103,11 @@ export interface JobRunner {
   timeZone?: string;
   /** Build the schedule in the disabled state. Defaults to enabled. */
   enabled?: boolean;
+  /**
+   * Run `wp alert sync` at the start of each tick, before the job queue. Defaults to false.
+   * Set it only on a bu-alert spoke; anywhere else the sync fails every tick.
+   */
+  alertSync?: boolean;
 }
 
 /** WordPress sends mail through Amazon SES in the stack's region, as bu.edu, on the task role. Omit and nothing is built. */

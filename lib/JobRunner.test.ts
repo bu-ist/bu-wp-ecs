@@ -68,6 +68,10 @@ const synth = (jobRunner?: JobRunner): Template => Template.fromStack(buildStack
 const scheduleProps = (template: Template): any =>
   (Object.values(template.findResources('AWS::Scheduler::Schedule'))[0] as any)?.Properties;
 
+/** The schedule's single container override, parsed from the target's input. */
+const containerOverride = (jobRunner: JobRunner): any =>
+  JSON.parse(scheduleProps(synth(jobRunner)).Target.Input).containerOverrides[0];
+
 describe('JobRunnerConstruct', () => {
 
   it('builds no schedule when JOBRUNNER is absent from the context', () => {
@@ -115,6 +119,26 @@ describe('JobRunnerConstruct', () => {
     expect(input.containerOverrides[0].name).toBe('wordpress');
     expect(input.containerOverrides[0].command).toEqual(
       [ 'wp', 'site-manager', 'process-jobs', '--stay-open' ]);
+  });
+
+  it('runs only the job processor when alertSync is absent or false', () => {
+    for(const jobRunner of [ { schedule: 'rate(3 minutes)' }, { schedule: 'rate(3 minutes)', alertSync: false } ]) {
+      expect(containerOverride(jobRunner).command).toEqual(
+        [ 'wp', 'site-manager', 'process-jobs', '--stay-open' ]);
+    }
+  });
+
+  // The command's shape is what keeps a failed or stuck sync from stalling or failing the job run.
+  it('runs the alert sync before the job processor when alertSync is set', () => {
+    expect(containerOverride({ schedule: 'rate(3 minutes)', alertSync: true }).command).toEqual(
+      [ 'sh', '-c', 'timeout 20s wp alert sync; exec wp site-manager process-jobs --stay-open' ]);
+  });
+
+  it('sets JOB_PROCESSOR_MODE with or without alertSync', () => {
+    for(const alertSync of [ undefined, false, true ]) {
+      expect(containerOverride({ schedule: 'rate(3 minutes)', alertSync }).environment).toEqual(
+        [ { name: 'JOB_PROCESSOR_MODE', value: 'true' } ]);
+    }
   });
 
   // Reusing the service's task definition is what makes the security group reuse correct;
